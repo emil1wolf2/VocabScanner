@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vokabel-Scanner zu GoodNotes</title>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <style>
+        body { font-family: sans-serif; max-width: 800px; margin: 20px auto; padding: 20px; line-height: 1.6; background: #f4f7f6; }
+        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        h1 { color: #2c3e50; text-align: center; }
+        #drop-zone { border: 2px dashed #3498db; padding: 40px; text-align: center; cursor: pointer; margin-bottom: 20px; border-radius: 8px; }
+        #status { font-weight: bold; color: #e67e22; margin-top: 10px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background-color: #3498db; color: white; }
+        button { background: #27ae60; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 16px; width: 100%; margin-top: 20px; }
+        button:disabled { background: #bdc3c7; }
+        canvas { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Vokabel-Scanner 📝</h1>
+    <p>Lade dein Vokabelheft hoch (Bild oder PDF). Spalte 1: Fremdsprache, Spalte 2: Muttersprache.</p>
+    
+    <div id="drop-zone">Datei hierher ziehen oder klicken zum Hochladen</div>
+    <input type="file" id="file-input" accept="image/*,application/pdf" style="display: none;">
+    
+    <div id="status">Bereit zum Scannen...</div>
+    
+    <table id="vocab-table" style="display: none;">
+        <thead>
+            <tr>
+                <th>Muttersprache (Frage)</th>
+                <th>Fremdsprache (Antwort)</th>
+            </tr>
+        </thead>
+        <tbody id="vocab-body"></tbody>
+    </table>
+
+    <button id="download-btn" style="display: none;">Als GoodNotes-CSV herunterladen</button>
+</div>
+
+<canvas id="pdf-canvas"></canvas>
+
+<script>
+    const fileInput = document.getElementById('file-input');
+    const dropZone = document.getElementById('drop-zone');
+    const status = document.getElementById('status');
+    const table = document.getElementById('vocab-table');
+    const vocabBody = document.getElementById('vocab-body');
+    const downloadBtn = document.getElementById('download-btn');
+    
+    let vocabularyPairs = [];
+
+    dropZone.onclick = () => fileInput.click();
+
+    fileInput.onchange = (e) => handleFile(e.target.files[0]);
+
+    async function handleFile(file) {
+        if (!file) return;
+        status.innerText = "Verarbeite Datei... Bitte warten.";
+        
+        if (file.type === "application/pdf") {
+            const reader = new FileReader();
+            reader.onload = async function() {
+                const pdfData = new Uint8Array(this.result);
+                const pdf = await pdfjsLib.getDocument({data: pdfData}).promise;
+                const page = await pdf.getPage(1);
+                const viewport = page.getViewport({scale: 2});
+                const canvas = document.getElementById('pdf-canvas');
+                const context = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                await page.render({canvasContext: context, viewport: viewport}).promise;
+                processImage(canvas.toDataURL());
+            };
+            reader.readAsArrayBuffer(file);
+        } else {
+            const reader = new FileReader();
+            reader.onload = (e) => processImage(e.target.result);
+            reader.readAsDataURL(file);
+        }
+    }
+
+    async function processImage(imageSrc) {
+        status.innerText = "OCR wird ausgeführt... (Das kann 10-20 Sek. dauern)";
+        
+        // Wir nutzen Tesseract mit Deutsch und Englisch (Standardmäßig)
+        const worker = await Tesseract.createWorker('deu+eng');
+        const ret = await worker.recognize(imageSrc);
+        await worker.terminate();
+
+        const lines = ret.data.lines;
+        vocabularyPairs = [];
+        vocabBody.innerHTML = "";
+
+        // Logik zur Spaltentrennung: Wir schauen auf die X-Koordinate der Wörter
+        lines.forEach(line => {
+            const midPoint = ret.data.width / 2;
+            let leftWords = [];
+            let rightWords = [];
+
+            line.words.forEach(word => {
+                if (word.bbox.x0 < midPoint) leftWords.push(word.text);
+                else rightWords.push(word.text);
+            });
+
+            if (leftWords.length > 0 && rightWords.length > 0) {
+                const foreign = leftWords.join(" ");
+                const native = rightWords.join(" ");
+                vocabularyPairs.push({ native, foreign });
+                
+                const row = `<tr><td>${native}</td><td>${foreign}</td></tr>`;
+                vocabBody.innerHTML += row;
+            }
+        });
+
+        if (vocabularyPairs.length > 0) {
+            status.innerText = "Erfolg! Vokabeln erkannt.";
+            table.style.display = "table";
+            downloadBtn.style.display = "block";
+        } else {
+            status.innerText = "Keine klaren Spalten erkannt. Probiere ein schärferes Bild.";
+        }
+    }
+
+    downloadBtn.onclick = () => {
+        // GoodNotes Flashcards brauchen ein spezielles CSV Format: Frage,Antwort
+        let csvContent = "data:text/csv;charset=utf-8,Question,Answer\n";
+        vocabularyPairs.forEach(pair => {
+            csvContent += `"${pair.native}","${pair.foreign}"\n`;
+        });
+
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", "goodnotes_flashcards.csv");
+        document.body.appendChild(link);
+        link.click();
+    };
+</script>
+</body>
+</html>
