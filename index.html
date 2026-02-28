@@ -3,45 +3,46 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vokabel-Scanner zu GoodNotes</title>
+    <title>VocabLens - Smart Scanner</title>
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
     <style>
-        body { font-family: sans-serif; max-width: 800px; margin: 20px auto; padding: 20px; line-height: 1.6; background: #f4f7f6; }
-        .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
-        h1 { color: #2c3e50; text-align: center; }
-        #drop-zone { border: 2px dashed #3498db; padding: 40px; text-align: center; cursor: pointer; margin-bottom: 20px; border-radius: 8px; }
-        #status { font-weight: bold; color: #e67e22; margin-top: 10px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
-        th { background-color: #3498db; color: white; }
-        button { background: #27ae60; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 16px; width: 100%; margin-top: 20px; }
-        button:disabled { background: #bdc3c7; }
+        body { font-family: -apple-system, system-ui, sans-serif; max-width: 900px; margin: 20px auto; padding: 20px; background: #f0f2f5; color: #1c1e21; }
+        .card { background: white; padding: 25px; border-radius: 15px; box-shadow: 0 8px 20px rgba(0,0,0,0.1); }
+        h1 { text-align: center; color: #007aff; }
+        #drop-zone { border: 3px dashed #007aff; padding: 50px; text-align: center; cursor: pointer; border-radius: 12px; transition: 0.3s; background: #f8fbff; }
+        #drop-zone:hover { background: #eef5ff; }
+        #status { margin: 20px 0; padding: 15px; border-radius: 8px; text-align: center; font-weight: bold; background: #fff3cd; color: #856404; }
+        .results-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        .results-table th, .results-table td { border: 1px solid #dee2e6; padding: 12px; text-align: left; }
+        .results-table th { background: #007aff; color: white; }
+        button { background: #34c759; color: white; border: none; padding: 15px 30px; border-radius: 10px; font-size: 18px; width: 100%; cursor: pointer; margin-top: 20px; box-shadow: 0 4px 10px rgba(52, 199, 89, 0.3); }
+        .debug-box { margin-top: 30px; font-size: 12px; color: #666; background: #eee; padding: 10px; border-radius: 5px; max-height: 150px; overflow-y: auto; }
         canvas { display: none; }
     </style>
 </head>
 <body>
 
-<div class="container">
-    <h1>Vokabel-Scanner 📝</h1>
-    <p>Lade dein Vokabelheft hoch (Bild oder PDF). Spalte 1: Fremdsprache, Spalte 2: Muttersprache.</p>
+<div class="card">
+    <h1>VocabLens 📝</h1>
+    <p style="text-align: center;">Vom Heft direkt in dein GoodNotes Lernset</p>
     
-    <div id="drop-zone">Datei hierher ziehen oder klicken zum Hochladen</div>
+    <div id="drop-zone">Datei wählen oder Foto aufnehmen</div>
     <input type="file" id="file-input" accept="image/*,application/pdf" style="display: none;">
     
     <div id="status">Bereit zum Scannen...</div>
     
-    <table id="vocab-table" style="display: none;">
-        <thead>
-            <tr>
-                <th>Muttersprache (Frage)</th>
-                <th>Fremdsprache (Antwort)</th>
-            </tr>
-        </thead>
-        <tbody id="vocab-body"></tbody>
-    </table>
+    <div id="output-area" style="display: none;">
+        <table class="results-table">
+            <thead>
+                <tr><th>Muttersprache (Frage)</th><th>Fremdsprache (Antwort)</th></tr>
+            </thead>
+            <tbody id="vocab-body"></tbody>
+        </table>
+        <button id="download-btn">Als GoodNotes Lernset (.csv) speichern</button>
+    </div>
 
-    <button id="download-btn" style="display: none;">Als GoodNotes-CSV herunterladen</button>
+    <div class="debug-box" id="debug-log">Debug-Log: Hier erscheinen Rohdaten...</div>
 </div>
 
 <canvas id="pdf-canvas"></canvas>
@@ -50,19 +51,18 @@
     const fileInput = document.getElementById('file-input');
     const dropZone = document.getElementById('drop-zone');
     const status = document.getElementById('status');
-    const table = document.getElementById('vocab-table');
     const vocabBody = document.getElementById('vocab-body');
+    const outputArea = document.getElementById('output-area');
     const downloadBtn = document.getElementById('download-btn');
-    
-    let vocabularyPairs = [];
+    const debugLog = document.getElementById('debug-log');
 
     dropZone.onclick = () => fileInput.click();
-
     fileInput.onchange = (e) => handleFile(e.target.files[0]);
 
     async function handleFile(file) {
         if (!file) return;
-        status.innerText = "Verarbeite Datei... Bitte warten.";
+        status.innerText = "Datei wird geladen...";
+        debugLog.innerText = "Starte Verarbeitung...";
         
         if (file.type === "application/pdf") {
             const reader = new FileReader();
@@ -70,13 +70,13 @@
                 const pdfData = new Uint8Array(this.result);
                 const pdf = await pdfjsLib.getDocument({data: pdfData}).promise;
                 const page = await pdf.getPage(1);
-                const viewport = page.getViewport({scale: 2});
+                const viewport = page.getViewport({scale: 2.5}); // Höhere Skalierung für iPad
                 const canvas = document.getElementById('pdf-canvas');
                 const context = canvas.getContext('2d');
                 canvas.height = viewport.height;
                 canvas.width = viewport.width;
                 await page.render({canvasContext: context, viewport: viewport}).promise;
-                processImage(canvas.toDataURL());
+                processImage(canvas.toDataURL('image/jpeg', 0.9));
             };
             reader.readAsArrayBuffer(file);
         } else {
@@ -87,61 +87,74 @@
     }
 
     async function processImage(imageSrc) {
-        status.innerText = "OCR wird ausgeführt... (Das kann 10-20 Sek. dauern)";
+        status.innerText = "KI analysiert Handschrift... (ca. 15 Sek.)";
         
-        // Wir nutzen Tesseract mit Deutsch und Englisch (Standardmäßig)
-        const worker = await Tesseract.createWorker('deu+eng');
+        const worker = await Tesseract.createWorker('deu+eng'); 
         const ret = await worker.recognize(imageSrc);
         await worker.terminate();
 
         const lines = ret.data.lines;
-        vocabularyPairs = [];
-        vocabBody.innerHTML = "";
+        const width = ret.data.width;
+        let pairs = [];
+        
+        debugLog.innerText = "Erkannter Text: " + ret.data.text.substring(0, 200) + "...";
 
-        // Logik zur Spaltentrennung: Wir schauen auf die X-Koordinate der Wörter
+        // Dynamische Mitte finden: Wir schauen, wo die meisten Wörter anfangen
+        const xPositions = ret.data.words.map(w => w.bbox.x0);
+        const avgX = xPositions.reduce((a, b) => a + b, 0) / xPositions.length;
+
         lines.forEach(line => {
-            const midPoint = ret.data.width / 2;
-            let leftWords = [];
-            let rightWords = [];
+            let leftSide = [];
+            let rightSide = [];
 
             line.words.forEach(word => {
-                if (word.bbox.x0 < midPoint) leftWords.push(word.text);
-                else rightWords.push(word.text);
+                // Wir nutzen den Durchschnittswert aller Wörter als flexiblen Trenner
+                if (word.bbox.x0 < avgX) {
+                    leftSide.push(word.text);
+                } else {
+                    rightSide.push(word.text);
+                }
             });
 
-            if (leftWords.length > 0 && rightWords.length > 0) {
-                const foreign = leftWords.join(" ");
-                const native = rightWords.join(" ");
-                vocabularyPairs.push({ native, foreign });
-                
-                const row = `<tr><td>${native}</td><td>${foreign}</td></tr>`;
-                vocabBody.innerHTML += row;
+            if (leftSide.length > 0 && rightSide.length > 0) {
+                pairs.push({
+                    foreign: leftSide.join(" ").replace(/[,.;]/g, ""),
+                    native: rightSide.join(" ").replace(/[,.;]/g, "")
+                });
             }
         });
 
-        if (vocabularyPairs.length > 0) {
-            status.innerText = "Erfolg! Vokabeln erkannt.";
-            table.style.display = "table";
-            downloadBtn.style.display = "block";
+        if (pairs.length > 0) {
+            status.style.background = "#d4edda";
+            status.style.color = "#155724";
+            status.innerText = `${pairs.length} Vokabelpaare gefunden!`;
+            renderTable(pairs);
         } else {
-            status.innerText = "Keine klaren Spalten erkannt. Probiere ein schärferes Bild.";
+            status.innerText = "Fehler: Keine Spalten erkannt. Tipp: Halte das iPad beim Fotografieren paralleler zum Blatt.";
         }
     }
 
-    downloadBtn.onclick = () => {
-        // GoodNotes Flashcards brauchen ein spezielles CSV Format: Frage,Antwort
-        let csvContent = "data:text/csv;charset=utf-8,Question,Answer\n";
-        vocabularyPairs.forEach(pair => {
-            csvContent += `"${pair.native}","${pair.foreign}"\n`;
+    function renderTable(pairs) {
+        vocabBody.innerHTML = "";
+        pairs.forEach(p => {
+            vocabBody.innerHTML += `<tr><td>${p.native}</td><td>${p.foreign}</td></tr>`;
         });
-
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement("a");
-        link.setAttribute("href", encodedUri);
-        link.setAttribute("download", "goodnotes_flashcards.csv");
-        document.body.appendChild(link);
-        link.click();
-    };
+        outputArea.style.display = "block";
+        
+        downloadBtn.onclick = () => {
+            let csvContent = "\ufeffQuestion,Answer\n"; // UTF-8 BOM für Excel/GoodNotes
+            pairs.forEach(p => {
+                csvContent += `"${p.native}","${p.foreign}"\n`;
+            });
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.setAttribute("href", url);
+            link.setAttribute("download", "VocabLens_Set.csv");
+            link.click();
+        };
+    }
 </script>
 </body>
 </html>
+
